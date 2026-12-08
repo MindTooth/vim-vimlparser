@@ -472,7 +472,7 @@ endfunction
 " SLICE .left .rlist
 " METHOD .left .right
 " CALL .left .rlist [.type_args]
-" DOT .left .right
+" DOT .left .right [.type_args]
 " NUMBER .value
 " STRING .value
 " LIST .value
@@ -480,7 +480,7 @@ endfunction
 " BLOB .value
 " NESTING .left
 " OPTION .value
-" IDENTIFIER .value
+" IDENTIFIER .value [.type_args]
 " CURLYNAME .value
 " ENV .value
 " REG .value
@@ -921,7 +921,6 @@ function! s:VimLParser.is_generic_args(require_paren) abort
   let r = self.reader
   let pos = r.tell()
   call r.getn(1)
-  call r.skip_white()
   if !s:iswordc(r.peekn(1))
     call r.seek_set(pos)
     return s:FALSE
@@ -5684,7 +5683,7 @@ function! s:ExprParser.parse_expr8() abort
     " In Vim9 script no white space or line break is allowed before "[" and
     " "(", a member "." may start a continuation line.
     let attached = !s:iswhite(c) && !(self.vim9 && c ==# '<EOL>')
-    if self.vim9 && c ==# '<' && self.parser.is_generic_args(s:FALSE)
+    if self.vim9 && c ==# '<' && (left.type ==# s:NODE_IDENTIFIER || left.type ==# s:NODE_DOT) && self.parser.is_generic_args(s:FALSE)
       " Vim9 generic function call or funcref: Func<type, ...>(args) or Func<type, ...>
       call self.reader.seek_set(pos)
       let type_args = self.read_generic_args()
@@ -6014,7 +6013,7 @@ function! s:ExprParser.parse_expr9() abort
     endwhile
     return node
   elseif token.type ==# s:TOKEN_POPEN
-    let node = self.parse_vim9_paren(token)
+    let node = self.parse_paren(token)
   elseif token.type ==# s:TOKEN_OPTION
     let node = s:Node(s:NODE_OPTION)
     let node.pos = token.pos
@@ -6107,7 +6106,7 @@ endfunction
 "   (args): type => {      Vim9 only
 "   ()  (expr1,)  (expr1, expr1, ...)
 "   (expr1)
-function! s:ExprParser.parse_vim9_paren(popen) abort
+function! s:ExprParser.parse_paren(popen) abort
   if self.vim9 && self.is_vim9_lambda()
     return self.parse_vim9_lambda(a:popen)
   endif

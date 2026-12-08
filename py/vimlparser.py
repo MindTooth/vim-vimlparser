@@ -638,7 +638,7 @@ def ExArg():
 # SLICE .left .rlist
 # METHOD .left .right
 # CALL .left .rlist [.type_args]
-# DOT .left .right
+# DOT .left .right [.type_args]
 # NUMBER .value
 # STRING .value
 # LIST .value
@@ -646,7 +646,7 @@ def ExArg():
 # BLOB .value
 # NESTING .left
 # OPTION .value
-# IDENTIFIER .value
+# IDENTIFIER .value [.type_args]
 # CURLYNAME .value
 # ENV .value
 # REG .value
@@ -1009,7 +1009,6 @@ class VimLParser:
         r = self.reader
         pos = r.tell()
         r.getn(1)
-        r.skip_white()
         if not iswordc(r.peekn(1)):
             r.seek_set(pos)
             return FALSE
@@ -4088,7 +4087,7 @@ class ExprParser:
             # In Vim9 script no white space or line break is allowed before "[" and
             # "(", a member "." may start a continuation line.
             attached = not iswhite(c) and not (self.vim9 and c == "<EOL>")
-            if self.vim9 and c == "<" and self.parser.is_generic_args(FALSE):
+            if self.vim9 and c == "<" and (left.type == NODE_IDENTIFIER or left.type == NODE_DOT) and self.parser.is_generic_args(FALSE):
                 # Vim9 generic function call or funcref: Func<type, ...>(args) or Func<type, ...>
                 self.reader.seek_set(pos)
                 type_args = self.read_generic_args()
@@ -4376,7 +4375,7 @@ class ExprParser:
                     raise VimLParserException(Err(viml_printf("unexpected token: %s", token.value), token.pos))
             return node
         elif token.type == TOKEN_POPEN:
-            node = self.parse_vim9_paren(token)
+            node = self.parse_paren(token)
         elif token.type == TOKEN_OPTION:
             node = Node(NODE_OPTION)
             node.pos = token.pos
@@ -4461,7 +4460,7 @@ class ExprParser:
     #   (args): type => {      Vim9 only
     #   ()  (expr1,)  (expr1, expr1, ...)
     #   (expr1)
-    def parse_vim9_paren(self, popen):
+    def parse_paren(self, popen):
         if self.vim9 and self.is_vim9_lambda():
             return self.parse_vim9_lambda(popen)
         self.tokenizer.depth += 1

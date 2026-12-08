@@ -659,7 +659,7 @@ function ExArg() {
 // SLICE .left .rlist
 // METHOD .left .right
 // CALL .left .rlist [.type_args]
-// DOT .left .right
+// DOT .left .right [.type_args]
 // NUMBER .value
 // STRING .value
 // LIST .value
@@ -667,7 +667,7 @@ function ExArg() {
 // BLOB .value
 // NESTING .left
 // OPTION .value
-// IDENTIFIER .value
+// IDENTIFIER .value [.type_args]
 // CURLYNAME .value
 // ENV .value
 // REG .value
@@ -1129,7 +1129,6 @@ VimLParser.prototype.is_generic_args = function(require_paren) {
     var r = this.reader;
     var pos = r.tell();
     r.getn(1);
-    r.skip_white();
     if (!iswordc(r.peekn(1))) {
         r.seek_set(pos);
         return FALSE;
@@ -5045,7 +5044,7 @@ ExprParser.prototype.parse_expr8 = function() {
         // In Vim9 script no white space or line break is allowed before "[" and
         // "(", a member "." may start a continuation line.
         var attached = !iswhite(c) && !(this.vim9 && c == "<EOL>");
-        if (this.vim9 && c == "<" && this.parser.is_generic_args(FALSE)) {
+        if (this.vim9 && c == "<" && (left.type == NODE_IDENTIFIER || left.type == NODE_DOT) && this.parser.is_generic_args(FALSE)) {
             // Vim9 generic function call or funcref: Func<type, ...>(args) or Func<type, ...>
             this.reader.seek_set(pos);
             var type_args = this.read_generic_args();
@@ -5406,7 +5405,7 @@ ExprParser.prototype.parse_expr9 = function() {
         return node;
     }
     else if (token.type == TOKEN_POPEN) {
-        var node = this.parse_vim9_paren(token);
+        var node = this.parse_paren(token);
     }
     else if (token.type == TOKEN_OPTION) {
         var node = Node(NODE_OPTION);
@@ -5514,7 +5513,7 @@ ExprParser.prototype.parse_interpolation = function(token) {
 //   (args): type => {      Vim9 only
 //   ()  (expr1,)  (expr1, expr1, ...)
 //   (expr1)
-ExprParser.prototype.parse_vim9_paren = function(popen) {
+ExprParser.prototype.parse_paren = function(popen) {
     if (this.vim9 && this.is_vim9_lambda()) {
         return this.parse_vim9_lambda(popen);
     }
