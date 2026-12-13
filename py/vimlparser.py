@@ -5361,8 +5361,7 @@ class Compiler:
     def compile_excmd(self, node):
         str = viml_escape(node.str, "\\\"")
         out = ""
-        for i in viml_range(viml_len(str)):
-            c = str[i]
+        for c in viml_split(str, "\\zs"):
             if c == "\n":
                 out += "\\n"
             else:
@@ -5784,8 +5783,7 @@ class Compiler:
     def escape_string(self, str):
         m = AttributeDict({"\n": "\\n", "\t": "\\t", "\r": "\\r"})
         out = "\""
-        for i in viml_range(viml_len(str)):
-            c = str[i]
+        for c in viml_split(str, "\\zs"):
             if viml_has_key(m, c):
                 out += m[c]
             else:

@@ -7154,8 +7154,7 @@ endfunction
 function! s:Compiler.compile_excmd(node) abort
   let str = escape(a:node.str, '\"')
   let out = ''
-  for i in range(len(str))
-    let c = str[i]
+  for c in split(str, '\zs')
     if c ==# "\n"
       let out .= '\n'
     else
@@ -7696,8 +7695,7 @@ endfunction
 function! s:Compiler.escape_string(str) abort
   let m = {"\n": '\n', "\t": '\t', "\r": '\r'}
   let out = '"'
-  for i in range(len(a:str))
-    let c = a:str[i]
+  for c in split(a:str, '\zs')
     if has_key(m, c)
       let out .= m[c]
     else

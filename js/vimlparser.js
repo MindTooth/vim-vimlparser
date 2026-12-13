@@ -6698,10 +6698,9 @@ Compiler.prototype.compile_comment = function(node) {
 Compiler.prototype.compile_excmd = function(node) {
     var str = viml_escape(node.str, "\\\"");
     var out = "";
-    var __c20 = viml_range(viml_len(str));
+    var __c20 = viml_split(str, "\\zs");
     for (var __i20 = 0; __i20 < __c20.length; ++__i20) {
-        var i = __c20[__i20];
-        var c = str[i];
+        var c = __c20[__i20];
         if (c == "\n") {
             out += "\\n";
         }
@@ -7261,10 +7260,9 @@ Compiler.prototype.compile_curlynameexpr = function(node) {
 Compiler.prototype.escape_string = function(str) {
     var m = {"\n":"\\n", "\t":"\\t", "\r":"\\r"};
     var out = "\"";
-    var __c24 = viml_range(viml_len(str));
+    var __c24 = viml_split(str, "\\zs");
     for (var __i24 = 0; __i24 < __c24.length; ++__i24) {
-        var i = __c24[__i24];
-        var c = str[i];
+        var c = __c24[__i24];
         if (viml_has_key(m, c)) {
             out += m[c];
         }

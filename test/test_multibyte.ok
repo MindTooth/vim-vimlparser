@@ -1,0 +1,3 @@
+; Non-ASCII text in Ex commands and heredocs
+(excmd "edit æøå")
+(let =<< x (heredoc (list) "END" (list "blåbær ÿ")))
