@@ -5040,11 +5040,13 @@ ExprParser.prototype.parse_expr8 = function() {
     while (TRUE) {
         var pos = this.reader.tell();
         var c = this.reader.peek();
+        // Check generic args before tokenizer.get() consumes "<".
+        var generic = this.vim9 && c == "<" && (left.type == NODE_IDENTIFIER || left.type == NODE_DOT) && this.parser.is_generic_args(FALSE);
         var token = this.tokenizer.get();
         // In Vim9 script no white space or line break is allowed before "[" and
         // "(", a member "." may start a continuation line.
         var attached = !iswhite(c) && !(this.vim9 && c == "<EOL>");
-        if (this.vim9 && c == "<" && (left.type == NODE_IDENTIFIER || left.type == NODE_DOT) && this.parser.is_generic_args(FALSE)) {
+        if (generic) {
             // Vim9 generic function call or funcref: Func<type, ...>(args) or Func<type, ...>
             this.reader.seek_set(pos);
             var type_args = this.read_generic_args();

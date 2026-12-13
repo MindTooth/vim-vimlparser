@@ -8,3 +8,5 @@
 (var = H (dot obj Id)<number>)
 (var = list (list Id<number> Id<string>))
 (var = cmp (< a b))
+(var = c (Id<T> 1))
+(var = I Id<T>)

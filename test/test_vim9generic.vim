@@ -9,3 +9,5 @@ var G = Id<func(?number): void>
 var H = obj.Id<number>
 var list = [Id<number>, Id<string>]
 var cmp = a < b
+var c = Id<T>(1)
+var I = Id<T>

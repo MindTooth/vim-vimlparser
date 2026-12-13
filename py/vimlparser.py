@@ -4083,11 +4083,13 @@ class ExprParser:
         while TRUE:
             pos = self.reader.tell()
             c = self.reader.peek()
+            # Check generic args before tokenizer.get() consumes "<".
+            generic = self.vim9 and c == "<" and (left.type == NODE_IDENTIFIER or left.type == NODE_DOT) and self.parser.is_generic_args(FALSE)
             token = self.tokenizer.get()
             # In Vim9 script no white space or line break is allowed before "[" and
             # "(", a member "." may start a continuation line.
             attached = not iswhite(c) and not (self.vim9 and c == "<EOL>")
-            if self.vim9 and c == "<" and (left.type == NODE_IDENTIFIER or left.type == NODE_DOT) and self.parser.is_generic_args(FALSE):
+            if generic:
                 # Vim9 generic function call or funcref: Func<type, ...>(args) or Func<type, ...>
                 self.reader.seek_set(pos)
                 type_args = self.read_generic_args()

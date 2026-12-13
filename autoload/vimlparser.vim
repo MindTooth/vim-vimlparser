@@ -5679,11 +5679,13 @@ function! s:ExprParser.parse_expr8() abort
   while s:TRUE
     let pos = self.reader.tell()
     let c = self.reader.peek()
+    " Check generic args before tokenizer.get() consumes "<".
+    let generic = self.vim9 && c ==# '<' && (left.type ==# s:NODE_IDENTIFIER || left.type ==# s:NODE_DOT) && self.parser.is_generic_args(s:FALSE)
     let token = self.tokenizer.get()
     " In Vim9 script no white space or line break is allowed before "[" and
     " "(", a member "." may start a continuation line.
     let attached = !s:iswhite(c) && !(self.vim9 && c ==# '<EOL>')
-    if self.vim9 && c ==# '<' && (left.type ==# s:NODE_IDENTIFIER || left.type ==# s:NODE_DOT) && self.parser.is_generic_args(s:FALSE)
+    if generic
       " Vim9 generic function call or funcref: Func<type, ...>(args) or Func<type, ...>
       call self.reader.seek_set(pos)
       let type_args = self.read_generic_args()
