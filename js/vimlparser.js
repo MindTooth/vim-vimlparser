@@ -658,7 +658,7 @@ function ExArg() {
 // SUBSCRIPT .left .right
 // SLICE .left .rlist
 // METHOD .left .right
-// CALL .left .rlist [.type_args]
+// CALL .left .rlist
 // DOT .left .right [.type_args]
 // NUMBER .value
 // STRING .value
@@ -1043,8 +1043,11 @@ VimLParser.prototype.parse_vim9_statement = function() {
         return FALSE;
     }
     var name = r.read_vim9_name();
+    if (r.peekn(1) == "<") {
+        this.read_generic_args(FALSE);
+    }
     var c = r.peekn(1);
-    if (c == "(" || c == "<" && this.is_generic_args(TRUE)) {
+    if (c == "(") {
         // "funcname(" is always a function call.
         r.seek_set(pos);
         this.parse_vim9_expr_cmd();
@@ -1123,40 +1126,37 @@ VimLParser.prototype.peek_assign_op = function() {
     return op;
 }
 
-// Return TRUE when generic type arguments "<type, ...>" follow.
-// When a:require_paren is TRUE, "(" must follow ">".
-VimLParser.prototype.is_generic_args = function(require_paren) {
+// Read generic type arguments "<type, ...>", or return "" when "<" does not
+// start generic type arguments.  When a:require_paren is TRUE, "(" must follow.
+VimLParser.prototype.read_generic_args = function(require_paren) {
     var r = this.reader;
     var pos = r.tell();
-    r.getn(1);
+    var s = r.getn(1);
     if (!iswordc(r.peekn(1))) {
         r.seek_set(pos);
-        return FALSE;
+        return "";
     }
     var depth = 1;
     while (depth > 0) {
-        var c = r.peekn(1);
+        var c = r.getn(1);
         if (c == "<") {
             depth += 1;
         }
         else if (c == ">") {
             depth -= 1;
         }
-        else if (!iswordc(c) && c != "," && c != " " && c != "(" && c != ")" && c != ":" && c != "." && c != "?") {
+        else if (c == "" || viml_stridx(", ():.?", c) == -1 && !iswordc(c)) {
             r.seek_set(pos);
-            return FALSE;
+            return "";
         }
-        r.getn(1);
+        s += c;
     }
     var next = r.peekn(1);
-    if (require_paren) {
-        var result = next == "(";
-    }
-    else {
-        var result = next == "" || iswhite(next) || next == "(" || next == "," || next == ")" || next == "]" || next == "}" || next == "#" || next == "|" || next == "-";
+    if (require_paren ? next == "(" : next == "" || iswhite(next) || viml_stridx("(,)]}#|-", next) != -1) {
+        return s;
     }
     r.seek_set(pos);
-    return result;
+    return "";
 }
 
 // Return TRUE when "[a, b] =" follows: the list is closed on this line and
@@ -2208,21 +2208,22 @@ VimLParser.prototype.parse_cmd_lua = function() {
     var lines = [];
     this.reader.skip_white();
     if (this.reader.peekn(2) == "<<") {
+        var prefix = this.heredoc_prefix();
         this.reader.getn(2);
-        this.reader.skip_white();
         var is_trim = FALSE;
-        var prefix = "";
-        var pos = this.reader.tell();
-        if (this.reader.read_alpha() == "trim" && (iswhite(this.reader.peek()) || this.reader.peek() == "<EOL>" || this.reader.peek() == "<EOF>")) {
-            var is_trim = TRUE;
-            var trim_end = this.reader.tell();
-            this.reader.seek_set(pos);
-            var prefix = this.heredoc_prefix();
-            this.reader.seek_set(trim_end);
+        while (TRUE) {
             this.reader.skip_white();
-        }
-        else {
-            this.reader.seek_set(pos);
+            var pos = this.reader.tell();
+            var w = this.reader.read_alpha();
+            if ((w == "trim" || w == "eval") && (iswhite(this.reader.peek()) || this.reader.peek() == "<EOL>" || this.reader.peek() == "<EOF>")) {
+                if (w == "trim") {
+                    var is_trim = TRUE;
+                }
+            }
+            else {
+                this.reader.seek_set(pos);
+                break;
+            }
         }
         var m = this.reader.peek() == (this.isvim9() ? "#" : "\"") ? "" : this.reader.read_nonwhite();
         if (m == "") {
@@ -2604,19 +2605,7 @@ VimLParser.prototype.heredoc_prefix = function() {
         }
         this.reader.seek_cur(-1);
     }
-    var prefix = "";
-    while (TRUE) {
-        var c = this.reader.getn(1);
-        if (c == ":") {
-            // any presence of leading ':' disables prefix for heredoc end marker
-            var prefix = "";
-            break;
-        }
-        else if (!iswhite(c)) {
-            break;
-        }
-        prefix += c;
-    }
+    var prefix = this.reader.read_white();
     this.reader.seek_set(pos);
     return prefix;
 }
@@ -5006,24 +4995,6 @@ ExprParser.prototype.parse_expr7 = function() {
     }
 }
 
-// Read Vim9 generic type arguments "<type, ...>", including nested "<>".
-// The caller has checked them with is_generic_args().
-ExprParser.prototype.read_generic_args = function() {
-    var type_args = this.reader.getn(1);
-    var depth = 1;
-    while (depth > 0) {
-        var c = this.reader.getn(1);
-        if (c == "<") {
-            depth += 1;
-        }
-        else if (c == ">") {
-            depth -= 1;
-        }
-        type_args += c;
-    }
-    return type_args;
-}
-
 // expr8: expr8[expr1]
 //        expr8[expr1 : expr1]
 //        expr8.name
@@ -5040,31 +5011,18 @@ ExprParser.prototype.parse_expr8 = function() {
     while (TRUE) {
         var pos = this.reader.tell();
         var c = this.reader.peek();
-        // Check generic args before tokenizer.get() consumes "<".
-        var generic = this.vim9 && c == "<" && (left.type == NODE_IDENTIFIER || left.type == NODE_DOT) && this.parser.is_generic_args(FALSE);
+        if (this.vim9 && c == "<" && (left.type == NODE_IDENTIFIER || left.type == NODE_DOT) && !viml_has_key(left, "type_args")) {
+            var type_args = this.parser.read_generic_args(FALSE);
+            if (type_args != "") {
+                left.type_args = type_args;
+                continue;
+            }
+        }
         var token = this.tokenizer.get();
         // In Vim9 script no white space or line break is allowed before "[" and
         // "(", a member "." may start a continuation line.
         var attached = !iswhite(c) && !(this.vim9 && c == "<EOL>");
-        if (generic) {
-            // Vim9 generic function call or funcref: Func<type, ...>(args) or Func<type, ...>
-            this.reader.seek_set(pos);
-            var type_args = this.read_generic_args();
-            if (this.reader.peekn(1) == "(") {
-                var token = this.tokenizer.get();
-                var node = Node(NODE_CALL);
-                node.pos = token.pos;
-                node.left = left;
-                node.type_args = type_args;
-                node.rlist = this.parse_rlist();
-                var left = node;
-                delete node;
-            }
-            else {
-                left.type_args = type_args;
-            }
-        }
-        else if (attached && token.type == TOKEN_SQOPEN) {
+        if (attached && token.type == TOKEN_SQOPEN) {
             var npos = token.pos;
             this.tokenizer.depth += 1;
             if (this.tokenizer.peek().type == TOKEN_COLON) {
@@ -5120,9 +5078,18 @@ ExprParser.prototype.parse_expr8 = function() {
         }
         else if (token.type == TOKEN_ARROW) {
             var funcname_or_lambda = this.parse_expr9();
-            var type_args = "";
-            if (this.vim9 && this.reader.peek() == "<" && this.parser.is_generic_args(TRUE)) {
-                var type_args = this.read_generic_args();
+            while (this.reader.peek() == ".") {
+                var dot = this.tokenizer.get();
+                var funcname_or_lambda = this.parse_dot(dot, funcname_or_lambda);
+                if (funcname_or_lambda === NIL) {
+                    throw Err(viml_printf("unexpected token: %s", dot.value), dot.pos);
+                }
+            }
+            if (this.vim9 && this.reader.peek() == "<" && (funcname_or_lambda.type == NODE_IDENTIFIER || funcname_or_lambda.type == NODE_DOT)) {
+                var type_args = this.parser.read_generic_args(TRUE);
+                if (type_args != "") {
+                    funcname_or_lambda.type_args = type_args;
+                }
             }
             var token = this.tokenizer.get();
             if (token.type != TOKEN_POPEN) {
@@ -5131,9 +5098,6 @@ ExprParser.prototype.parse_expr8 = function() {
             var right = Node(NODE_CALL);
             right.pos = token.pos;
             right.left = funcname_or_lambda;
-            if (type_args != "") {
-                right.type_args = type_args;
-            }
             right.rlist = this.parse_rlist();
             var node = Node(NODE_METHOD);
             node.pos = token.pos;
@@ -6698,17 +6662,11 @@ Compiler.prototype.compile_comment = function(node) {
 }
 
 Compiler.prototype.compile_excmd = function(node) {
-    var str = viml_escape(node.str, "\\\"");
     var out = "";
-    var __c20 = viml_split(str, "\\zs");
+    var __c20 = viml_split(viml_escape(node.str, "\\\""), "\\zs");
     for (var __i20 = 0; __i20 < __c20.length; ++__i20) {
         var c = __c20[__i20];
-        if (c == "\n") {
-            out += "\\n";
-        }
-        else {
-            out += c;
-        }
+        out += c == "\n" ? "\\n" : c;
     }
     if (!viml_has_key(node, "block")) {
         this.out("(excmd \"%s\")", out);
@@ -7172,10 +7130,7 @@ Compiler.prototype.compile_slice = function(node) {
 
 Compiler.prototype.compile_dot = function(node) {
     var s = viml_printf("(dot %s %s)", this.compile(node.left), this.compile(node.right));
-    if (viml_has_key(node, "type_args")) {
-        s += node.type_args;
-    }
-    return s;
+    return viml_has_key(node, "type_args") ? s + node.type_args : s;
 }
 
 Compiler.prototype.compile_method = function(node) {
@@ -7185,9 +7140,6 @@ Compiler.prototype.compile_method = function(node) {
 Compiler.prototype.compile_call = function(node) {
     var rlist = node.rlist.map((function(vval) { return this.compile(vval); }).bind(this));
     var left = this.compile(node.left);
-    if (viml_has_key(node, "type_args")) {
-        left += node.type_args;
-    }
     if (viml_empty(rlist)) {
         return viml_printf("(%s)", left);
     }
@@ -7233,10 +7185,7 @@ Compiler.prototype.compile_option = function(node) {
 }
 
 Compiler.prototype.compile_identifier = function(node) {
-    if (viml_has_key(node, "type_args")) {
-        return node.value + node.type_args;
-    }
-    return node.value;
+    return viml_has_key(node, "type_args") ? node.value + node.type_args : node.value;
 }
 
 Compiler.prototype.compile_curlyname = function(node) {

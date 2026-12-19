@@ -9,3 +9,4 @@ let session = s:get_sessions()->filter({-> v:val.name ==# session_name })->get(0
 let session = (s:get_sessions()->filter({-> v:val.name ==# session_name }))->get(0, {})
 echo expr8->s:flatmap()
 echo expr8->s:flatmap()->filter({i -> i % 2})
+echo x->d.f()

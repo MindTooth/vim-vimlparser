@@ -10,3 +10,5 @@
 (var = cmp (< a b))
 (var = c (Id<T> 1))
 (var = I Id<T>)
+(var = d (method 1 ((dot mod Id)<number>)))
+(eval (method Id<number> (Take 1)))

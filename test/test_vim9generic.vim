@@ -11,3 +11,6 @@ var list = [Id<number>, Id<string>]
 var cmp = a < b
 var c = Id<T>(1)
 var I = Id<T>
+var d = 1->mod.Id<number>()
+Id<number>->Take(
+  1)

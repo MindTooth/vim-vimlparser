@@ -11,6 +11,10 @@ if 1
     local x = 3
   .
   let after3 = 3
+  :lua << trim eval
+    local x = 9
+  .
+  let after9 = 9
 endif
 vim9cmd python3 << trim EOF # comment
   x = 4

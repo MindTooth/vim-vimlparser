@@ -9,3 +9,4 @@
 (let = session (method (method (s:get_sessions) (filter (lambda () (==# (dot v:val name) session_name)))) (get 0 (dict))))
 (echo (method expr8 (s:flatmap)))
 (echo (method (method expr8 (s:flatmap)) (filter (lambda (i) (% i 2)))))
+(echo (method x ((dot d f))))

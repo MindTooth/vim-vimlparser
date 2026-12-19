@@ -471,7 +471,7 @@ endfunction
 " SUBSCRIPT .left .right
 " SLICE .left .rlist
 " METHOD .left .right
-" CALL .left .rlist [.type_args]
+" CALL .left .rlist
 " DOT .left .right [.type_args]
 " NUMBER .value
 " STRING .value
@@ -841,8 +841,11 @@ function! s:VimLParser.parse_vim9_statement() abort
     return s:FALSE
   endif
   let name = r.read_vim9_name()
+  if r.peekn(1) ==# '<'
+    call self.read_generic_args(s:FALSE)
+  endif
   let c = r.peekn(1)
-  if c ==# '(' || (c ==# '<' && self.is_generic_args(s:TRUE))
+  if c ==# '('
     " "funcname(" is always a function call.
     call r.seek_set(pos)
     call self.parse_vim9_expr_cmd()
@@ -915,37 +918,35 @@ function! s:VimLParser.peek_assign_op() abort
   return op
 endfunction
 
-" Return TRUE when generic type arguments "<type, ...>" follow.
-" When a:require_paren is TRUE, "(" must follow ">".
-function! s:VimLParser.is_generic_args(require_paren) abort
+" Read generic type arguments "<type, ...>", or return "" when "<" does not
+" start generic type arguments.  When a:require_paren is TRUE, "(" must follow.
+function! s:VimLParser.read_generic_args(require_paren) abort
   let r = self.reader
   let pos = r.tell()
-  call r.getn(1)
+  let s = r.getn(1)
   if !s:iswordc(r.peekn(1))
     call r.seek_set(pos)
-    return s:FALSE
+    return ''
   endif
   let depth = 1
   while depth > 0
-    let c = r.peekn(1)
+    let c = r.getn(1)
     if c ==# '<'
       let depth += 1
     elseif c ==# '>'
       let depth -= 1
-    elseif !s:iswordc(c) && c !=# ',' && c !=# ' ' && c !=# '(' && c !=# ')' && c !=# ':' && c !=# '.' && c !=# '?'
+    elseif c ==# '' || (stridx(', ():.?', c) ==# -1 && !s:iswordc(c))
       call r.seek_set(pos)
-      return s:FALSE
+      return ''
     endif
-    call r.getn(1)
+    let s .= c
   endwhile
   let next = r.peekn(1)
-  if a:require_paren
-    let result = next ==# '('
-  else
-    let result = next ==# '' || s:iswhite(next) || next ==# '(' || next ==# ',' || next ==# ')' || next ==# ']' || next ==# '}' || next ==# '#' || next ==# '|' || next ==# '-'
+  if a:require_paren ? next ==# '(' : next ==# '' || s:iswhite(next) || stridx('(,)]}#|-', next) !=# -1
+    return s
   endif
   call r.seek_set(pos)
-  return result
+  return ''
 endfunction
 
 " Return TRUE when "[a, b] =" follows: the list is closed on this line and
@@ -1851,21 +1852,22 @@ function! s:VimLParser.parse_cmd_lua() abort
   let lines = []
   call self.reader.skip_white()
   if self.reader.peekn(2) ==# '<<'
+    let prefix = self.heredoc_prefix()
     call self.reader.getn(2)
-    call self.reader.skip_white()
     let is_trim = s:FALSE
-    let prefix = ''
-    let pos = self.reader.tell()
-    if self.reader.read_alpha() ==# 'trim' && (s:iswhite(self.reader.peek()) || self.reader.peek() ==# '<EOL>' || self.reader.peek() ==# '<EOF>')
-      let is_trim = s:TRUE
-      let trim_end = self.reader.tell()
-      call self.reader.seek_set(pos)
-      let prefix = self.heredoc_prefix()
-      call self.reader.seek_set(trim_end)
+    while s:TRUE
       call self.reader.skip_white()
-    else
-      call self.reader.seek_set(pos)
-    endif
+      let pos = self.reader.tell()
+      let w = self.reader.read_alpha()
+      if (w ==# 'trim' || w ==# 'eval') && (s:iswhite(self.reader.peek()) || self.reader.peek() ==# '<EOL>' || self.reader.peek() ==# '<EOF>')
+        if w ==# 'trim'
+          let is_trim = s:TRUE
+        endif
+      else
+        call self.reader.seek_set(pos)
+        break
+      endif
+    endwhile
     let m = self.reader.peek() ==# (self.isvim9() ? '#' : '"') ? '' : self.reader.read_nonwhite()
     if m ==# ''
       let m = '.'
@@ -2238,18 +2240,7 @@ function! s:VimLParser.heredoc_prefix() abort
     endif
     call self.reader.seek_cur(-1)
   endwhile
-  let prefix = ''
-  while s:TRUE
-    let c = self.reader.getn(1)
-    if c ==# ':'
-      " any presence of leading ':' disables prefix for heredoc end marker
-      let prefix = ''
-      break
-    elseif !s:iswhite(c)
-      break
-    endif
-    let prefix .= c
-  endwhile
+  let prefix = self.reader.read_white()
   call self.reader.seek_set(pos)
   return prefix
 endfunction
@@ -5646,23 +5637,6 @@ function! s:ExprParser.parse_expr7() abort
   endif
 endfunction
 
-" Read Vim9 generic type arguments "<type, ...>", including nested "<>".
-" The caller has checked them with is_generic_args().
-function! s:ExprParser.read_generic_args() abort
-  let type_args = self.reader.getn(1)
-  let depth = 1
-  while depth > 0
-    let c = self.reader.getn(1)
-    if c ==# '<'
-      let depth += 1
-    elseif c ==# '>'
-      let depth -= 1
-    endif
-    let type_args .= c
-  endwhile
-  return type_args
-endfunction
-
 " expr8: expr8[expr1]
 "        expr8[expr1 : expr1]
 "        expr8.name
@@ -5679,29 +5653,18 @@ function! s:ExprParser.parse_expr8() abort
   while s:TRUE
     let pos = self.reader.tell()
     let c = self.reader.peek()
-    " Check generic args before tokenizer.get() consumes "<".
-    let generic = self.vim9 && c ==# '<' && (left.type ==# s:NODE_IDENTIFIER || left.type ==# s:NODE_DOT) && self.parser.is_generic_args(s:FALSE)
+    if self.vim9 && c ==# '<' && (left.type ==# s:NODE_IDENTIFIER || left.type ==# s:NODE_DOT) && !has_key(left, 'type_args')
+      let type_args = self.parser.read_generic_args(s:FALSE)
+      if type_args !=# ''
+        let left.type_args = type_args
+        continue
+      endif
+    endif
     let token = self.tokenizer.get()
     " In Vim9 script no white space or line break is allowed before "[" and
     " "(", a member "." may start a continuation line.
     let attached = !s:iswhite(c) && !(self.vim9 && c ==# '<EOL>')
-    if generic
-      " Vim9 generic function call or funcref: Func<type, ...>(args) or Func<type, ...>
-      call self.reader.seek_set(pos)
-      let type_args = self.read_generic_args()
-      if self.reader.peekn(1) ==# '('
-        let token = self.tokenizer.get()
-        let node = s:Node(s:NODE_CALL)
-        let node.pos = token.pos
-        let node.left = left
-        let node.type_args = type_args
-        let node.rlist = self.parse_rlist()
-        let left = node
-        unlet node
-      else
-        let left.type_args = type_args
-      endif
-    elseif attached && token.type ==# s:TOKEN_SQOPEN
+    if attached && token.type ==# s:TOKEN_SQOPEN
       let npos = token.pos
       let self.tokenizer.depth += 1
       if self.tokenizer.peek().type ==# s:TOKEN_COLON
@@ -5754,9 +5717,18 @@ function! s:ExprParser.parse_expr8() abort
       unlet node
     elseif token.type ==# s:TOKEN_ARROW
       let funcname_or_lambda = self.parse_expr9()
-      let type_args = ''
-      if self.vim9 && self.reader.peek() ==# '<' && self.parser.is_generic_args(s:TRUE)
-        let type_args = self.read_generic_args()
+      while self.reader.peek() ==# '.'
+        let dot = self.tokenizer.get()
+        let funcname_or_lambda = self.parse_dot(dot, funcname_or_lambda)
+        if funcname_or_lambda is# s:NIL
+          throw s:Err(printf('unexpected token: %s', dot.value), dot.pos)
+        endif
+      endwhile
+      if self.vim9 && self.reader.peek() ==# '<' && (funcname_or_lambda.type ==# s:NODE_IDENTIFIER || funcname_or_lambda.type ==# s:NODE_DOT)
+        let type_args = self.parser.read_generic_args(s:TRUE)
+        if type_args !=# ''
+          let funcname_or_lambda.type_args = type_args
+        endif
       endif
       let token = self.tokenizer.get()
       if token.type !=# s:TOKEN_POPEN
@@ -5765,9 +5737,6 @@ function! s:ExprParser.parse_expr8() abort
       let right = s:Node(s:NODE_CALL)
       let right.pos = token.pos
       let right.left = funcname_or_lambda
-      if type_args !=# ''
-        let right.type_args = type_args
-      endif
       let right.rlist = self.parse_rlist()
       let node = s:Node(s:NODE_METHOD)
       let node.pos = token.pos
@@ -7154,14 +7123,9 @@ function! s:Compiler.compile_comment(node) abort
 endfunction
 
 function! s:Compiler.compile_excmd(node) abort
-  let str = escape(a:node.str, '\"')
   let out = ''
-  for c in split(str, '\zs')
-    if c ==# "\n"
-      let out .= '\n'
-    else
-      let out .= c
-    endif
+  for c in split(escape(a:node.str, '\"'), '\zs')
+    let out .= c ==# "\n" ? '\n' : c
   endfor
   if !has_key(a:node, 'block')
     call self.out('(excmd "%s")', out)
@@ -7610,10 +7574,7 @@ endfunction
 
 function! s:Compiler.compile_dot(node) abort
   let s = printf('(dot %s %s)', self.compile(a:node.left), self.compile(a:node.right))
-  if has_key(a:node, 'type_args')
-    let s .= a:node.type_args
-  endif
-  return s
+  return has_key(a:node, 'type_args') ? s . a:node.type_args : s
 endfunction
 
 function! s:Compiler.compile_method(node) abort
@@ -7623,9 +7584,6 @@ endfunction
 function! s:Compiler.compile_call(node) abort
   let rlist = map(a:node.rlist, 'self.compile(v:val)')
   let left = self.compile(a:node.left)
-  if has_key(a:node, 'type_args')
-    let left .= a:node.type_args
-  endif
   if empty(rlist)
     return printf('(%s)', left)
   else
@@ -7668,10 +7626,7 @@ function! s:Compiler.compile_option(node) abort
 endfunction
 
 function! s:Compiler.compile_identifier(node) abort
-  if has_key(a:node, 'type_args')
-    return a:node.value . a:node.type_args
-  endif
-  return a:node.value
+  return has_key(a:node, 'type_args') ? a:node.value . a:node.type_args : a:node.value
 endfunction
 
 function! s:Compiler.compile_curlyname(node) abort
